@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sudoku Solver — Interactive</title>
+  <style>
+    :root{
+      --cell-size:44px;
+      --given-color:#1e3a8a;
+      --invalid-bg:#ffd6d6;
+      --valid-bg:transparent;
+      --grid-border:#111827;
+    }
+    body{font-family:Inter, system-ui, Arial; background:linear-gradient(180deg,#f7fbff,#eef6ff); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px}
+    .app{width:740px; max-width:100%; background:#fff; box-shadow:0 6px 30px rgba(15,23,42,.08); border-radius:12px; padding:18px}
+    h1{font-size:20px; margin:0 0 12px}
+    .controls{display:flex; gap:8px; align-items:center; margin-bottom:12px; flex-wrap:wrap}
+    select, button{padding:8px 10px; border-radius:8px; border:1px solid #d1d5db; background:white}
+    button{cursor:pointer}
+    .board{display:grid; grid-template-columns:repeat(9, var(--cell-size)); gap:0; border:4px solid var(--grid-border); width:calc(var(--cell-size)*9); margin:8px auto}
+    .cell{width:var(--cell-size); height:var(--cell-size); box-sizing:border-box; border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; position:relative}
+    .cell.col-0, .cell.col-3, .cell.col-6{border-left-width:4px}
+    .cell.col-8{border-right-width:4px}
+    .cell.row-0, .cell.row-3, .cell.row-6{border-top-width:4px}
+    .cell.row-8{border-bottom-width:4px}
+    input.cell-input{width:100%; height:100%; text-align:center; font-weight:600; font-size:16px; border:0; outline:none; background:var(--valid-bg)}
+    input.given{color:var(--given-color); font-size:16px}
+    input.invalid{background:var(--invalid-bg)}
+    .legend{display:flex; gap:12px; align-items:center; justify-content:center; margin-top:12px}
+    .legend span{display:inline-flex; gap:6px; align-items:center}
+    .chip{width:16px;height:16px;border-radius:4px;display:inline-block}
+    .actions{display:flex; gap:8px; justify-content:center; margin-top:10px}
+    .note{font-size:13px; color:#374151; text-align:center; margin-top:6px}
+    footer{font-size:12px; color:#6b7280; text-align:center; margin-top:8px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Sudoku Solver — Interactive (choose a puzzle, edit, validate, solve)</h1>
+    <div class="controls">
+      <label for="puzzleSelect">Choose grid</label>
+      <select id="puzzleSelect"></select>
+      <button id="loadBtn">Load</button>
+      <button id="resetBtn">Reset</button>
+      <button id="checkBtn">Check</button>
+      <button id="solveBtn">Solve</button>
+    </div>
+
+    <div class="board" id="board"></div>
+
+    <div class="legend">
+      <span><i class="chip" style="background:var(--given-color)"></i> Given (locked)</span>
+      <span><i class="chip" style="background:var(--invalid-bg)"></i> Invalid entry</span>
+    </div>
+    <div class="actions">
+      <button id="hintBtn">Hint (fill one)</button>
+    </div>
+    <p class="note">Type numbers 1–9 in empty cells. If your entry conflicts with Sudoku rules it will highlight red. Solver will fail if there are contradictions.</p>
+    <footer>Made for you — edit freely.</footer>
+  </div>
+
+  <script>
+    // Valid Sudoku puzzles (solvable examples)
+    const PUZZLES = [
+      {
+        name: 'Easy example',
+        grid: '530070000600195000098000060800060003400803001700020006060000280000419005000080079'
+      },
+      {
+        name: 'Medium example',
+        grid: '200080300060070084030500209000105408000000000402706000301007040720040060004010003'
+      },
+      {
+        name: 'Hard example',
+        grid: '000000907000420180000705026100904000050000040000507009920108000034059000507000000'
+      },
+      {
+        name: 'Empty (start fresh)',
+        grid: '0'.repeat(81)
+      }
+    ];
+
+    const boardEl = document.getElementById('board');
+    const puzzleSelect = document.getElementById('puzzleSelect');
+    const loadBtn = document.getElementById('loadBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const solveBtn = document.getElementById('solveBtn');
+    const checkBtn = document.getElementById('checkBtn');
+    const hintBtn = document.getElementById('hintBtn');
+
+    PUZZLES.forEach((p,i)=>{
+      const opt = document.createElement('option'); opt.value = i; opt.textContent = p.name; puzzleSelect.appendChild(opt);
+    });
+
+    let given = new Array(81).fill(false);
+
+    function makeBoard(){
+      boardEl.innerHTML = '';
+      for(let r=0;r<9;r++){
+        for(let c=0;c<9;c++){
+          const idx = r*9+c;
+          const cell = document.createElement('div'); cell.className = `cell row-${r} col-${c}`;
+          const inp = document.createElement('input'); inp.type='text'; inp.maxLength=1; inp.className='cell-input'; inp.dataset.index = idx;
+          inp.addEventListener('input', onCellInput);
+          inp.addEventListener('keydown', restrictKeys);
+          cell.appendChild(inp);
+          boardEl.appendChild(cell);
+        }
+      }
+    }
+
+    function restrictKeys(e){
+      if(e.key.length===1 && !/[1-9]/.test(e.key)){
+        e.preventDefault();
+      }
+    }
+
+    function loadPuzzle(index){
+      const data = PUZZLES[index].grid.split('').map(ch=>parseInt(ch,10)||0);
+      given.fill(false);
+      const inputs = boardEl.querySelectorAll('input.cell-input');
+      inputs.forEach((inp,i)=>{
+        const val = data[i];
+        inp.value = val===0? '': String(val);
+        inp.classList.remove('given'); inp.readOnly = false;
+        if(val!==0){ inp.classList.add('given'); inp.readOnly = true; given[i]=true; }
+        inp.classList.remove('invalid');
+      });
+      validateAll();
+    }
+
+    function resetBoard(){
+      const inputs = boardEl.querySelectorAll('input.cell-input');
+      inputs.forEach((inp,i)=>{
+        if(!given[i]){ inp.value=''; inp.classList.remove('invalid'); }
+      });
+    }
+
+    function onCellInput(e){
+      const inp = e.target; const idx = Number(inp.dataset.index);
+      const v = inp.value.replace(/[^1-9]/g,'');
+      inp.value = v;
+      validateCell(idx);
+    }
+
+    function getBoardArray(){
+      const arr = new Array(81).fill(0);
+      boardEl.querySelectorAll('input.cell-input').forEach((inp,i)=>{
+        const v = parseInt(inp.value,10);
+        arr[i] = Number.isInteger(v)? v : 0;
+      });
+      return arr;
+    }
+
+    function validateCell(index){
+      const arr = getBoardArray();
+      const val = arr[index];
+      const inp = boardEl.querySelectorAll('input.cell-input')[index];
+      inp.classList.remove('invalid');
+      if(val===0) return;
+      arr[index]=0;
+      if(!isSafe(arr,index, val)){
+        inp.classList.add('invalid');
+      }
+    }
+
+    function validateAll(){
+      const arr = getBoardArray();
+      boardEl.querySelectorAll('input.cell-input').forEach((inp,i)=>{
+        inp.classList.remove('invalid');
+      });
+      for(let i=0;i<81;i++){
+        const v = arr[i]; if(v===0) continue;
+        arr[i]=0;
+        if(!isSafe(arr,i,v)){
+          boardEl.querySelectorAll('input.cell-input')[i].classList.add('invalid');
+        }
+        arr[i]=v;
+      }
+    }
+
+    function isSafe(arr, index, value){
+      const r = Math.floor(index/9), c = index%9;
+      for(let j=0;j<9;j++) if(arr[r*9+j]===value) return false;
+      for(let i=0;i<9;i++) if(arr[i*9+c]===value) return false;
+      const br = Math.floor(r/3)*3, bc = Math.floor(c/3)*3;
+      for(let dr=0;dr<3;dr++) for(let dc=0;dc<3;dc++){
+        const ni=(br+dr)*9+(bc+dc);
+        if(arr[ni]===value) return false;
+      }
+      return true;
+    }
+
+    function solveSudoku(arr){
+      const idx = arr.indexOf(0);
+      if(idx===-1) return true;
+      for(let val=1;val<=9;val++){
+        if(isSafe(arr, idx, val)){
+          arr[idx]=val;
+          if(solveSudoku(arr)) return true;
+          arr[idx]=0;
+        }
+      }
+      return false;
+    }
+
+    function fillSolution(sol){
+      const inputs = boardEl.querySelectorAll('input.cell-input');
+      sol.forEach((v,i)=>{
+        if(!given[i]){
+          inputs[i].value = v===0? '': String(v);
+          inputs[i].classList.remove('invalid');
+        }
+      });
+    }
+
+    loadBtn.addEventListener('click', ()=>{
+      makeBoard(); loadPuzzle(Number(puzzleSelect.value));
+    });
+    resetBtn.addEventListener('click', ()=>{ resetBoard(); });
+    checkBtn.addEventListener('click', ()=>{ validateAll(); alert('Validation complete. Red cells indicate conflicts.'); });
+    solveBtn.addEventListener('click', ()=>{
+      validateAll();
+      const anyInvalid = boardEl.querySelectorAll('input.invalid').length>0;
+      if(anyInvalid){ if(!confirm('There are conflicts in the board (red cells). Solver may fail. Continue?')) return; }
+      const arr = getBoardArray();
+      const copy = arr.slice();
+      if(solveSudoku(copy)){
+        fillSolution(copy);
+        alert('Solved and filled!');
+      } else {
+        alert('No solution found (board may be invalid).');
+      }
+    });
+
+    hintBtn.addEventListener('click', ()=>{
+      const arr = getBoardArray();
+      const copy = arr.slice();
+      if(!solveSudoku(copy)){ alert('Cannot provide hint — board is invalid or unsolvable'); return; }
+      const idx = arr.indexOf(0);
+      if(idx===-1){ alert('Board already complete'); return; }
+      const inputs = boardEl.querySelectorAll('input.cell-input');
+      inputs[idx].value = String(copy[idx]); inputs[idx].classList.remove('invalid');
+    });
+
+    makeBoard(); loadPuzzle(0);
+  </script>
+</body>
+</html>
